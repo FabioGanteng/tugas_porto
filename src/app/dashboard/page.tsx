@@ -45,6 +45,8 @@ export default function Dashboard() {
   // SKILLS
   const [skills, setSkills] = useState<Skill[]>([]);
   const [skillInput, setSkillInput] = useState<string>("");
+  const [editingSkillId, setEditingSkillId] = useState<number | null>(null);
+  const [editingSkillValue, setEditingSkillValue] = useState<string>("");
 
   // PROJECTS
   const [projects, setProjects] = useState<Project[]>([]);
@@ -52,6 +54,7 @@ export default function Dashboard() {
   const [projectDesc, setProjectDesc] = useState<string>("");
   const projectFileRef = useRef<HTMLInputElement | null>(null);
   const [projectImagePreview, setProjectImagePreview] = useState<string | null>(null);
+  const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
 
   // CONTACTS
   const [contactWhatsapp, setContactWhatsapp] = useState<string>("");
@@ -172,6 +175,23 @@ export default function Dashboard() {
     } catch (err) { console.error(err); }
   };
 
+  const editSkill = (s: Skill) => {
+    setEditingSkillId(s.id);
+    setEditingSkillValue(s.skill_name);
+  };
+
+  const updateSkill = async () => {
+    if (!editingSkillId) return;
+    if (!editingSkillValue.trim()) return alert("Skill cannot be empty");
+    try {
+      const res = await fetch(`/api/skills?id=${editingSkillId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ skill_name: editingSkillValue }) });
+      if (res.ok) { setEditingSkillId(null); setEditingSkillValue(""); fetchSkills(); }
+      else { const j = await res.json(); alert(j.error || "error"); }
+    } catch (err) { console.error(err); alert("Error updating skill"); }
+  };
+
+  const cancelEditSkill = () => { setEditingSkillId(null); setEditingSkillValue(""); };
+
   const deleteSkill = async (id: number) => {
   if (!confirm("Delete this skill?")) return;
   try {
@@ -200,6 +220,35 @@ export default function Dashboard() {
       } else { const j = await res.json(); alert(j.error || "error"); }
     } catch (err) { console.error(err); alert("Error adding project"); }
   };
+
+  const editProject = (p: Project) => {
+    setEditingProjectId(p.id ?? null);
+    setProjectTitle(p.title ?? "");
+    setProjectDesc(p.description ?? "");
+    setProjectImagePreview(p.project_image ?? null);
+    if (projectFileRef.current) projectFileRef.current.value = "";
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const updateProject = async () => {
+    if (!editingProjectId) return;
+    if (!projectTitle.trim()) return alert("Title required");
+    try {
+      const fd = new FormData();
+      fd.append("title", projectTitle);
+      fd.append("description", projectDesc);
+      if (projectFileRef.current?.files?.[0]) fd.append("project_image", projectFileRef.current.files[0]);
+
+      const res = await fetch(`/api/projects?id=${editingProjectId}`, { method: "PUT", body: fd });
+      if (res.ok) {
+        alert("Project updated");
+        setEditingProjectId(null); setProjectTitle(""); setProjectDesc(""); setProjectImagePreview(null); if (projectFileRef.current) projectFileRef.current.value = "";
+        fetchProjects();
+      } else { const j = await res.json(); alert(j.error || "error"); }
+    } catch (err) { console.error(err); alert("Error updating project"); }
+  };
+
+  const cancelEditProject = () => { setEditingProjectId(null); setProjectTitle(""); setProjectDesc(""); setProjectImagePreview(null); if (projectFileRef.current) projectFileRef.current.value = ""; };
 
  const deleteProject = async (id: number) => {
   if (!confirm("Delete this project?")) return;
@@ -232,6 +281,38 @@ export default function Dashboard() {
     if (!file) { setHomeImagePreview(null); return; }
     const r = new FileReader();
     r.onload = () => setHomeImagePreview(String(r.result));
+    r.readAsDataURL(file);
+  };
+
+  // Auto-save home image when user selects a new file
+  const onHomeFileChangeAndSave = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) { setHomeImagePreview(null); return; }
+    const prevImage = homeImagePreview; // capture previous image URL (if any)
+    const r = new FileReader();
+    r.onload = async () => {
+      setHomeImagePreview(String(r.result));
+
+      // If there was a previous remote image (not a data URL), attempt to delete it on the server.
+      const shouldDeleteOld = typeof prevImage === 'string' && prevImage.length > 0 && !prevImage.startsWith('data:');
+      if (shouldDeleteOld) {
+        try {
+          // best-effort delete; backend should accept DELETE /api/home?old=<encoded-url>
+          await fetch(`/api/home?old=${encodeURIComponent(prevImage)}`, { method: 'DELETE' });
+        } catch (err) {
+          console.warn('Could not delete old home image:', err);
+        }
+      }
+
+      // small timeout to ensure file input state updates before saving
+      setTimeout(async () => {
+        try {
+          await saveHome();
+        } catch (err) {
+          console.error('auto save home image', err);
+        }
+      }, 300);
+    };
     r.readAsDataURL(file);
   };
 
@@ -272,7 +353,7 @@ export default function Dashboard() {
     {sidebarExpanded ? (
       <>
         <div className="text-xs text-gray-500 dark:text-gray-400">Signed in as</div>
-        <div className="mt-1 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-200 font-semibold w-full text-center text-sm truncate">guest@example.com</div>
+        <div className="mt-1 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-200 font-semibold w-full text-center text-sm truncate"></div>
       </>
     ) : null}
 
@@ -325,7 +406,7 @@ export default function Dashboard() {
                         {homeImagePreview ? <img src={homeImagePreview} alt="preview" className="w-full h-full object-cover" /> : <div className="text-sm text-gray-500">No image</div>}
                       </div>
                       <label className="flex items-center gap-2 cursor-pointer">
-                        <input ref={homeImageFileRef} type="file" accept="image/*" onChange={onHomeFileChange} className="hidden" />
+                        <input ref={homeImageFileRef} type="file" accept="image/*" onChange={onHomeFileChangeAndSave} className="hidden" />
                         <button onClick={() => homeImageFileRef.current?.click()} className="px-4 py-2 rounded-lg bg-indigo-600 text-white flex items-center gap-2"><ImageIcon className="w-4 h-4" /> Upload Photo</button>
                       </label>
                     </div>
@@ -377,8 +458,17 @@ export default function Dashboard() {
                       <label className="block text-sm font-medium mt-4 mb-2">Description</label>
                       <textarea value={projectDesc} onChange={e => setProjectDesc(e.target.value)} placeholder="Project description" className="w-full px-4 py-3 rounded-lg border dark:border-gray-700 bg-gray-50 dark:bg-gray-800 min-h-[120px]" />
                       <div className="mt-4 flex gap-3">
-                        <button onClick={addProject} className="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-700 text-white font-semibold">Add Project</button>
-                        <button onClick={() => { setProjectTitle(""); setProjectDesc(""); setProjectImagePreview(null); if (projectFileRef.current) projectFileRef.current.value = ""; }} className="px-4 py-2 rounded-lg border">Reset</button>
+                        {editingProjectId ? (
+                          <>
+                            <button onClick={updateProject} className="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-700 text-white font-semibold">Save Changes</button>
+                            <button onClick={cancelEditProject} className="px-4 py-2 rounded-lg border">Cancel</button>
+                          </>
+                        ) : (
+                          <>
+                            <button onClick={addProject} className="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-700 text-white font-semibold">Add Project</button>
+                            <button onClick={() => { setProjectTitle(""); setProjectDesc(""); setProjectImagePreview(null); if (projectFileRef.current) projectFileRef.current.value = ""; }} className="px-4 py-2 rounded-lg border">Reset</button>
+                          </>
+                        )}
                       </div>
                     </div>
                     <div className="flex flex-col items-center gap-4">
@@ -402,6 +492,7 @@ export default function Dashboard() {
                         <div className="font-semibold">{p.title}</div>
                         <div className="text-sm text-gray-500 mb-3">{p.description}</div>
                         <div className="flex gap-2">
+                          <button onClick={() => editProject(p)} className="px-3 py-2 bg-yellow-500 text-white rounded">Edit</button>
                           <button onClick={() => deleteProject(p.id)} className="px-3 py-2 bg-red-500 text-white rounded">Delete</button>
                         </div>
                       </div>
